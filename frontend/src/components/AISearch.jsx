@@ -1,6 +1,20 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 const AI_API_URL = import.meta.env.VITE_AI_API_URL || 'http://127.0.0.1:8000';
+
+const INDIAN_LANGUAGES = [
+  { code: 'te-IN', label: 'తెలుగు (Telugu)' },
+  { code: 'hi-IN', label: 'हिन्दी (Hindi)' },
+  { code: 'ta-IN', label: 'தமிழ் (Tamil)' },
+  { code: 'kn-IN', label: 'ಕನ್ನಡ (Kannada)' },
+  { code: 'ml-IN', label: 'മലയാളം (Malayalam)' },
+  { code: 'mr-IN', label: 'मराठी (Marathi)' },
+  { code: 'bn-IN', label: 'বাংলা (Bengali)' },
+  { code: 'gu-IN', label: 'ગુજરાતી (Gujarati)' },
+  { code: 'pa-IN', label: 'ਪੰਜਾਬੀ (Punjabi)' },
+  { code: 'ur-IN', label: 'اردو (Urdu)' },
+  { code: 'en-IN', label: 'English (India)' },
+];
 
 const EXAMPLE_PROMPTS = [
   'Need a thriller Director and DOP in Hyderabad under 30000',
@@ -17,9 +31,26 @@ function getMatchClass(score) {
 
 export default function AISearch({ session, renderConnectButton }) {
   const [query, setQuery] = useState('');
+  const [language, setLanguage] = useState('te-IN');
+  const [isListening, setIsListening] = useState(false);
+  const [voiceStatus, setVoiceStatus] = useState('');
   const [result, setResult] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+
+  const recognitionRef = useRef(null);
+
+  useEffect(() => {
+    return () => {
+      if (recognitionRef.current) {
+        try {
+          recognitionRef.current.stop();
+        } catch {
+          // Ignore cleanup errors
+        }
+      }
+    };
+  }, []);
 
   const runSearch = async (searchText) => {
     const q = (searchText ?? query).trim();
@@ -48,11 +79,90 @@ export default function AISearch({ session, renderConnectButton }) {
     } catch (err) {
       setError(
         err.message === 'Failed to fetch'
-          ? 'Could not reach the Python AI server at http://127.0.0.1:8000. Make sure uvicorn is running.'
+          ? `Could not reach the Python AI server at ${AI_API_URL}. Make sure backend is live or uvicorn is running.`
           : err.message
       );
     } finally {
       setLoading(false);
+    }
+  };
+
+  const toggleVoiceSearch = () => {
+    const SpeechRecognition =
+      window.SpeechRecognition || window.webkitSpeechRecognition;
+
+    if (!SpeechRecognition) {
+      setError(
+        'Voice recognition ee browser lo support ledhu. Chrome leda Edge open chesi try cheyandi.'
+      );
+      return;
+    }
+
+    if (isListening) {
+      recognitionRef.current?.stop();
+      setIsListening(false);
+      setVoiceStatus('');
+      return;
+    }
+
+    setError('');
+    const recognition = new SpeechRecognition();
+    recognition.lang = language;
+    recognition.interimResults = true;
+    recognition.maxAlternatives = 1;
+
+    recognition.onstart = () => {
+      setIsListening(true);
+      const selectedLang = INDIAN_LANGUAGES.find((l) => l.code === language);
+      setVoiceStatus(`Listening in ${selectedLang?.label || language}... Speak now`);
+    };
+
+    recognition.onresult = (event) => {
+      let finalTranscript = '';
+      let interimTranscript = '';
+
+      for (let i = event.resultIndex; i < event.results.length; i += 1) {
+        const chunk = event.results[i][0].transcript;
+        if (event.results[i].isFinal) {
+          finalTranscript += chunk;
+        } else {
+          interimTranscript += chunk;
+        }
+      }
+
+      const combined = (finalTranscript || interimTranscript).trim();
+      if (combined) {
+        setQuery(combined);
+      }
+
+      if (finalTranscript.trim()) {
+        setVoiceStatus(`Heard: "${finalTranscript.trim()}"`);
+        runSearch(finalTranscript.trim());
+      }
+    };
+
+    recognition.onerror = (event) => {
+      setIsListening(false);
+      setVoiceStatus('');
+      if (event.error === 'not-allowed') {
+        setError('Microphone permission blocked. Browser address bar lo Mic permission allow cheyandi.');
+      } else if (event.error === 'no-speech') {
+        setError('Voice vinapadaledhu. Mic click chesi malli clear gaa matladandi.');
+      } else {
+        setError(`Voice search error: ${event.error}`);
+      }
+    };
+
+    recognition.onend = () => {
+      setIsListening(false);
+    };
+
+    recognitionRef.current = recognition;
+    try {
+      recognition.start();
+    } catch {
+      setIsListening(false);
+      setVoiceStatus('');
     }
   };
 
@@ -69,21 +179,74 @@ export default function AISearch({ session, renderConnectButton }) {
       <div className="ai-search-box">
         <h2>Hybrid AI Crew Finder & Budget Optimizer</h2>
         <p className="subtitle" style={{ marginBottom: 0 }}>
-          Describe your film, crafts needed, location, and budget in plain English — Scikit-Learn ML ranks every filmmaker with exact Match %
+          Type or speak in Telugu, Hindi, Tamil, Kannada, Malayalam & more — Gemini + Scikit-Learn ML ranks every filmmaker with exact Match %
         </p>
 
-        <form onSubmit={handleSubmit} className="ai-search-row">
+        <form
+          onSubmit={handleSubmit}
+          className="ai-search-row"
+          style={{ flexWrap: 'wrap', gap: '8px' }}
+        >
+          <select
+            aria-label="Select Indian Voice Language"
+            value={language}
+            onChange={(e) => setLanguage(e.target.value)}
+            style={{
+              padding: '10px 12px',
+              borderRadius: '8px',
+              border: '1px solid #3f3f46',
+              backgroundColor: '#18181b',
+              color: '#ffffff',
+              fontSize: '0.9rem',
+            }}
+          >
+            {INDIAN_LANGUAGES.map((lang) => (
+              <option key={lang.code} value={lang.code}>
+                {lang.label}
+              </option>
+            ))}
+          </select>
+
           <input
             type="text"
             placeholder="e.g., Need a thriller DOP and BGM composer in Hyderabad under ₹30,000..."
             value={query}
             onChange={(e) => setQuery(e.target.value)}
+            style={{ flex: 1, minWidth: '220px' }}
             required
           />
+
+          <button
+            type="button"
+            className="btn btn-secondary"
+            onClick={toggleVoiceSearch}
+            disabled={loading}
+            style={{
+              backgroundColor: isListening ? '#dc2626' : undefined,
+              color: isListening ? '#ffffff' : undefined,
+              borderColor: isListening ? '#dc2626' : undefined,
+            }}
+          >
+            {isListening ? '🔴 Listening...' : '🎤 Voice'}
+          </button>
+
           <button type="submit" className="btn btn-primary" disabled={loading}>
             {loading ? 'Matching...' : 'Find Crew'}
           </button>
         </form>
+
+        {voiceStatus && (
+          <p
+            style={{
+              marginTop: '8px',
+              marginBottom: 0,
+              fontSize: '0.85rem',
+              color: '#fbbf24',
+            }}
+          >
+            {voiceStatus}
+          </p>
+        )}
 
         <div className="example-chips">
           {EXAMPLE_PROMPTS.map((prompt) => (
