@@ -155,12 +155,31 @@ def _fallback_parse_intent(query: str) -> Dict[str, Any]:
     found_city = None
     for c in KNOWN_CITIES:
         if re.search(rf"\b{re.escape(c.lower())}\b", lower):
-            found_city = "Bengaluru" if c.lower() == "bangalore" else ("Visakhapatnam" if c.lower() == "vizag" else c)
+            found_city = (
+                "Bengaluru"
+                if c.lower() == "bangalore"
+                else ("Visakhapatnam" if c.lower() == "vizag" else c)
+            )
             break
 
     max_budget = _extract_budget_regex(query)
     words = re.findall(r"[a-zA-Z]{3,}", lower)
-    stop = {"need", "want", "looking", "for", "with", "under", "budget", "movie", "film", "short", "and", "the", "from", "near"}
+    stop = {
+        "need",
+        "want",
+        "looking",
+        "for",
+        "with",
+        "under",
+        "budget",
+        "movie",
+        "film",
+        "short",
+        "and",
+        "the",
+        "from",
+        "near",
+    }
     keywords = [w for w in words if w not in stop][:10]
 
     return {
@@ -172,25 +191,32 @@ def _fallback_parse_intent(query: str) -> Dict[str, Any]:
     }
 
 
-def parse_query_intent(query: str, gemini_api_key: Optional[str]) -> Tuple[Dict[str, Any], str]:
+def parse_query_intent(
+    query: str, gemini_api_key: Optional[str]
+) -> Tuple[Dict[str, Any], str]:
     fallback = _fallback_parse_intent(query)
 
     if not gemini_api_key or len(gemini_api_key.strip()) < 15:
         return fallback, "NLP Rule Engine + Scikit-Learn ML"
 
     prompt = f"""
-Extract structured film crew search intent from this query: "{query}"
+You are a multilingual Indian film crew search AI.
+The user's search query can be in ANY Indian language (Telugu, Hindi, Tamil, Kannada, Malayalam, Marathi, Bengali, Gujarati, Punjabi, Urdu, Odia, Assamese) or mixed English (Tenglish/Hinglish/Tanglish).
+
+User Query: "{query}"
+
+Understand the query in its original language, translate the intent into English, and extract structured film crew search filters.
 
 Allowed crafts list: {json.dumps(CRAFTS_24)}
 Allowed genres list: {json.dumps(KNOWN_GENRES)}
 
 Return ONLY valid JSON with exact keys:
 {{
-  "roles": ["matching crafts from Allowed crafts list, or custom role if not listed"],
-  "genres": ["matching genres from Allowed genres list"],
+  "roles": ["matching crafts from Allowed crafts list in English, or custom English role if not listed"],
+  "genres": ["matching genres from Allowed genres list in English"],
   "max_budget": integer in INR (0 if free/student collab, null if not mentioned),
-  "city": string city name or "Remote" or null,
-  "keywords": ["5 to 8 key creative/skill keywords from query"]
+  "city": string city name in English or "Remote" or null,
+  "keywords": ["5 to 8 English creative/skill keywords translated from the query"]
 }}
 """
     try:
@@ -200,7 +226,10 @@ Return ONLY valid JSON with exact keys:
         )
         payload = {
             "contents": [{"parts": [{"text": prompt}]}],
-            "generationConfig": {"responseMimeType": "application/json", "temperature": 0.1},
+            "generationConfig": {
+                "responseMimeType": "application/json",
+                "temperature": 0.1,
+            },
         }
         resp = requests.post(url, json=payload, timeout=10)
         resp.raise_for_status()
@@ -210,11 +239,15 @@ Return ONLY valid JSON with exact keys:
         merged = {
             "roles": parsed.get("roles") or fallback["roles"],
             "genres": parsed.get("genres") or fallback["genres"],
-            "max_budget": parsed.get("max_budget") if parsed.get("max_budget") is not None else fallback["max_budget"],
+            "max_budget": (
+                parsed.get("max_budget")
+                if parsed.get("max_budget") is not None
+                else fallback["max_budget"]
+            ),
             "city": parsed.get("city") or fallback["city"],
             "keywords": parsed.get("keywords") or fallback["keywords"],
         }
-        return merged, "Gemini LLM + Scikit-Learn ML"
+        return merged, "Gemini Multilingual LLM + Scikit-Learn ML"
     except Exception:
         return fallback, "NLP Fallback + Scikit-Learn ML"
 
@@ -254,7 +287,11 @@ def compute_hybrid_matches(
     except ValueError:
         cos_scores = [0.0] * len(profiles)
 
-    max_cos = float(max(cos_scores)) if len(cos_scores) > 0 and max(cos_scores) > 0 else 1.0
+    max_cos = (
+        float(max(cos_scores))
+        if len(cos_scores) > 0 and max(cos_scores) > 0
+        else 1.0
+    )
 
     req_roles = intent.get("roles") or []
     req_genres = [g.lower() for g in (intent.get("genres") or [])]
@@ -270,8 +307,11 @@ def compute_hybrid_matches(
     for idx, p in enumerate(profiles):
         # Factor 1: ML Cosine Similarity (40 pts)
         raw_cos = float(cos_scores[idx])
-        # Blend absolute and relative cosine score for meaningful scaling on small & large datasets
-        ml_norm = min(1.0, (raw_cos * 0.5) + ((raw_cos / max_cos) * 0.5)) if raw_cos > 0 else 0.0
+        ml_norm = (
+            min(1.0, (raw_cos * 0.5) + ((raw_cos / max_cos) * 0.5))
+            if raw_cos > 0
+            else 0.0
+        )
         ml_points = round(ml_norm * 40.0, 1)
 
         # Factor 2: Craft & Genre Alignment (30 pts)
@@ -343,7 +383,9 @@ def compute_hybrid_matches(
         if raw_cos > 0.05:
             reasons.append(f"ML skill similarity: {int(round(ml_norm * 100))}%")
 
-        total_score = int(round(min(99.0, ml_points + craft_genre_points + budget_points + loc_exp_points)))
+        total_score = int(
+            round(min(99.0, ml_points + craft_genre_points + budget_points + loc_exp_points))
+        )
 
         enriched = dict(p)
         enriched["match_percent"] = total_score
@@ -357,7 +399,9 @@ def compute_hybrid_matches(
         }
         ranked.append(enriched)
 
-    ranked.sort(key=lambda x: (x["match_percent"], x.get("experience_count", 0)), reverse=True)
+    ranked.sort(
+        key=lambda x: (x["match_percent"], x.get("experience_count", 0)), reverse=True
+    )
     return ranked
 
 
@@ -377,7 +421,6 @@ def optimize_crew_team(
             "budget_split": [],
         }
 
-    # If user didn't name specific roles, pick top 3 distinct crafts automatically
     target_roles = req_roles[:5]
     if not target_roles:
         seen = []
@@ -414,7 +457,7 @@ def optimize_crew_team(
     for combo in product(*candidate_lists):
         ids = [m["id"] for m in combo]
         if len(set(ids)) != len(ids):
-            continue  # Avoid assigning same person to two roles
+            continue
 
         cost = sum(int(m.get("expected_fee") or 0) for m in combo)
         score = sum(m["match_percent"] for m in combo)
@@ -424,7 +467,6 @@ def optimize_crew_team(
                 best_under_score = score
                 best_under_budget = (combo, cost)
 
-        # Fallback: lowest cost if over budget, then highest score
         key = (-cost, score) if max_budget is not None else (score, -cost)
         if best_overall_key is None or key > best_overall_key:
             best_overall_key = key
